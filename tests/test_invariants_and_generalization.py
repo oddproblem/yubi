@@ -112,3 +112,64 @@ def test_beats_naive_mean_baseline_by_a_wide_margin():
     naive_mae = np.mean(np.abs(truth - naive_pred))
 
     assert model_mae < naive_mae * 0.5
+
+
+def _one_target(**overrides):
+    row = {"bond_id": "T", "duration": 6.0, "rating_score": 3,
+           "sector_idx": 1, "liquidity_score": 0.3}
+    row.update(overrides)
+    return pd.DataFrame([row])
+
+
+@pytest.fixture(scope="module")
+def fitted_engine():
+    comparables, _ = generate_market(n_comparables=300, n_illiquid=5, seed=31)
+    return IlliquidValuationEngine(random_state=0).fit(comparables)
+
+
+def test_sector_is_categorical_not_ordinal(fitted_engine):
+    with pytest.raises(ValueError):
+        fitted_engine.predict(_one_target(sector_idx=2.5))
+
+
+def test_unseen_sector_is_flagged_as_extrapolation(fitted_engine):
+    r = fitted_engine.predict(_one_target(sector_idx=17))[0]
+    assert r.is_extrapolation is True
+
+
+def test_target_inside_every_range_but_far_from_any_comparable_is_flagged():
+    # Comparables only ever pair short duration with good credit and long
+    # duration with bad credit. A short-duration CCC bond is inside both
+    # per-feature ranges yet unlike anything the engine has seen.
+    comparables, _ = generate_market(n_comparables=600, n_illiquid=5, seed=8)
+    diag = comparables[
+        ((comparables.duration < 5) & (comparables.rating_score <= 1))
+        | ((comparables.duration > 10) & (comparables.rating_score >= 5))
+    ]
+    engine = IlliquidValuationEngine(random_state=0).fit(diag)
+    corner = _one_target(duration=2.0, rating_score=6, sector_idx=int(diag.sector_idx.iloc[0]))
+    lo, hi = diag[["duration", "rating_score"]].min(), diag[["duration", "rating_score"]].max()
+    assert lo.duration <= 2.0 <= hi.duration and lo.rating_score <= 6 <= hi.rating_score
+    assert engine.predict(corner)[0].is_extrapolation is True
+
+
+def test_missing_bond_id_gets_positional_label(fitted_engine):
+    r = fitted_engine.predict(_one_target().drop(columns=["bond_id"]))
+    assert r[0].bond_id == "TARGET0"
+
+
+@pytest.mark.parametrize("bad", [
+    _one_target().drop(columns=["rating_score"]),
+    _one_target(duration=float("nan")),
+    _one_target().iloc[:0],
+])
+def test_predict_rejects_malformed_targets(fitted_engine, bad):
+    with pytest.raises((KeyError, ValueError)):
+        fitted_engine.predict(bad)
+
+
+def test_spread_to_price_moves_inversely_with_spread(fitted_engine):
+    p_tight = fitted_engine.spread_to_price(100, base_yield=0.04, duration=5)
+    p_wide = fitted_engine.spread_to_price(300, base_yield=0.04, duration=5)
+    assert fitted_engine.spread_to_price(0, 0.0, 5) == pytest.approx(100.0)
+    assert p_wide < p_tight < 100.0

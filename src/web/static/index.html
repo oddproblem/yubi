@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Illiquid Asset Valuation Engine</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1f2328; --muted: #5d6670; --line: #d8dde3;
+    --accent: #0b5cad; --accent-soft: #cfe2f7; --warn: #b35900; --warn-soft: #fbe3cc;
+    --ok: #1a7f37; --bad: #c62828; --band-quote: #e6edf5;
+    --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1216; --panel: #171b21; --ink: #e6e9ed; --muted: #9aa4ae; --line: #2b323b;
+      --accent: #5ea2ef; --accent-soft: #1d3a5c; --warn: #f0a050; --warn-soft: #4a3015;
+      --ok: #4cc26b; --bad: #ff6b6b; --band-quote: #20262e;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 18px 28px 0; }
+  header h1 { margin: 0; font-size: 20px; font-weight: 650; }
+  header p { margin: 4px 0 0; color: var(--muted); max-width: 900px; }
+  nav { display: flex; gap: 2px; padding: 14px 28px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  nav button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted);
+               padding: 8px 14px; font: inherit; font-weight: 550; cursor: pointer; }
+  nav button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+  nav button:hover { color: var(--ink); }
+  main { padding: 20px 28px 40px; max-width: 1280px; }
+  section[hidden] { display: none; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-bottom: 16px; }
+  .panel h2 { margin: 0 0 4px; font-size: 15px; }
+  .panel .hint { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 550; }
+  input, select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+                  border-radius: 6px; padding: 6px 8px; min-width: 0; }
+  input[type=number] { width: 110px; }
+  input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button.primary, button.secondary { font: inherit; font-weight: 600; border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border: 1px solid var(--accent); }
+  button.secondary { background: var(--panel); color: var(--ink); border: 1px solid var(--line); }
+  button:disabled { opacity: .55; cursor: progress; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); gap: 10px; }
+  .tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--panel); }
+  .tile .k { color: var(--muted); font-size: 12px; }
+  .tile .v { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile .s { color: var(--muted); font-size: 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--muted); font-size: 11px; }
+  svg .axis line, svg .axis path { stroke: var(--line); }
+  svg .grid line { stroke: var(--line); stroke-dasharray: 2 3; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+  th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 600; position: sticky; top: 0; background: var(--panel); cursor: default; }
+  th.sortable { cursor: pointer; }
+  .scroll { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+  .tag.flag { background: var(--warn-soft); color: var(--warn); }
+  .tag.miss { background: #fde2e2; color: var(--bad); }
+  .tag.pass { background: #dcf2e3; color: var(--ok); }
+  .tag.fail { background: #fde2e2; color: var(--bad); }
+  .mono { font-family: var(--mono); font-size: 12px; word-break: break-all; color: var(--muted); }
+  .error { color: var(--bad); font-weight: 600; margin-top: 8px; min-height: 1em; }
+  .status { color: var(--muted); font-size: 12px; margin-top: 8px; min-height: 1em; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: -2px; margin-right: 5px; }
+  .bonds-table input, .bonds-table select { width: 100%; }
+  .bonds-table td { padding: 4px; }
+  .row-remove { background: none; border: 0; color: var(--muted); cursor: pointer; font: inherit; }
+  .checks li { list-style: none; display: grid; grid-template-columns: 70px 1fr auto; gap: 12px;
+               padding: 8px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+  .checks { padding: 0; margin: 0; }
+  .checks .d { color: var(--muted); font-size: 13px; }
+  .filters { display: flex; gap: 14px; align-items: center; margin: 10px 0 8px; font-size: 13px; }
+  .filters label { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-weight: 500; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Illiquid Asset Valuation Engine</h1>
+  <p>Fair-value credit spreads for bonds that do not trade, inferred by a Gaussian Process fitted on liquid
+     comparables, with calibrated confidence intervals and an explicit extrapolation flag.</p>
+</header>
+<nav role="tablist" aria-label="Sections">
+  <button role="tab" data-tab="market" aria-selected="true">Market run</button>
+  <button role="tab" data-tab="price" aria-selected="false">Price a bond</button>
+  <button role="tab" data-tab="sensitivity" aria-selected="false">Sensitivity</button>
+  <button role="tab" data-tab="calibration" aria-selected="false">Calibration</button>
+  <button role="tab" data-tab="cashflows" aria-selected="false">Day count and cash flows</button>
+  <button role="tab" data-tab="checks" aria-selected="false">Invariant checks</button>
+</nav>
+<main>
+
+<!-- shared market settings -->
+<div class="panel">
+  <h2>Market</h2>
+  <p class="hint">A synthetic comparable market is generated from the seed. Every tab that prices bonds uses the
+     engine fitted on this market. Fitted engines are cached, so repeat runs are instant.</p>
+  <div class="controls">
+    <label>Seed <input type="number" id="seed" value="42" min="0" step="1"></label>
+    <label>Comparables <input type="number" id="comparables" value="400" min="100" max="2000" step="10"></label>
+    <label>Illiquid targets <input type="number" id="targets" value="60" min="1" max="1000" step="1"></label>
+    <label>Confidence <input type="number" id="confidence" value="0.95" min="0.01" max="0.999" step="0.01"></label>
+    <label>Interval
+      <select id="interval">
+        <option value="fair_value">fair_value (true spread)</option>
+        <option value="observed_quote">observed_quote (next quote)</option>
+      </select>
+    </label>
+    <button class="primary" id="run-market">Run valuation</button>
+  </div>
+  <div class="status" id="market-status"></div>
+  <div class="error" id="market-error" role="alert"></div>
+</div>
+
+<section id="tab-market">
+  <div class="tiles" id="tiles"></div>
+  <div class="panel" style="margin-top:16px">
+    <h2>Valuations against held-out truth</h2>
+    <p class="hint">Each column is one illiquid bond, sorted by estimate. Bars are the confidence interval, dots the
+       estimate, crosses the true spread the engine never saw. Hover for details.</p>
+    <div id="valuation-chart"></div>
+    <div class="legend">
+      <span><i style="background:var(--accent-soft)"></i>Interval</span>
+      <span><i style="background:var(--accent)"></i>Estimate</span>
+      <span><i style="background:var(--ink)"></i>True spread</span>
+      <span><i style="background:var(--warn)"></i>Extrapolation flag</span>
+      <span><i style="background:var(--bad)"></i>Outside interval</span>
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Valuation table</h2>
+    <div class="filters">
+      <label><input type="checkbox" id="only-flagged"> Only extrapolation flags</label>
+      <label><input type="checkbox" id="only-missed"> Only outside interval</label>
+      <span id="table-count" class="hint" style="margin:0"></span>
+    </div>
+    <div class="scroll"><table id="valuation-table"></table></div>
+    <p class="mono" id="kernel" style="margin-top:10px"></p>
+  </div>
+</section>
+
+<section id="tab-price" hidden>
+  <div class="panel">
+    <h2>Price your own bonds</h2>
+    <p class="hint">Enter bond characteristics. The engine returns a fair-value spread with both interval types and
+       converts the spread to a price with <code>spread_to_price</code> (single cash flow at the duration).</p>
+    <table class="bonds-table" id="bonds-input">
+      <thead><tr><th>Bond ID</th><th>Duration (y)</th><th>Rating</th><th>Sector</th><th>Liquidity (0-1)</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="controls" style="margin-top:12px">
+      <button class="secondary" id="add-bond">Add bond</button>
+      <button class="secondary" id="add-edge">Add edge cases</button>
+      <label>Base yield <input type="number" id="base-yield" value="0.04" step="0.005"></label>
+      <button class="primary" id="run-price">Price bonds</button>
+    </div>
+    <div class="error" id="price-error" role="alert"></div>
+  </div>
+  <div class="panel"><div class="scroll"><table id="price-table"></table></div></div>
+</section>
+
+<section id="tab-sensitivity" hidden>
+  <div class="panel">
+    <h2>Sensitivity sweep</h2>
+    <p class="hint">Holds a base bond fixed and sweeps one feature. Outside the comparables' observed range (shaded)
+       the engine should flag extrapolation and widen its interval.</p>
+    <div class="controls">
+      <label>Sweep feature
+        <select id="sweep-feature">
+          <option value="duration">duration</option>
+          <option value="rating_score">rating_score</option>
+          <option value="liquidity_score">liquidity_score</option>
+        </select>
+      </label>
+      <label>Duration <input type="number" id="sw-duration" value="6" step="0.5"></label>
+      <label>Rating <select id="sw-rating"></select></label>
+      <label>Sector <select id="sw-sector"></select></label>
+      <label>Liquidity <input type="number" id="sw-liquidity" value="0.2" step="0.05" min="0" max="1"></label>
+      <button class="primary" id="run-sweep">Run sweep</button>
+    </div>
+    <div class="error" id="sweep-error" role="alert"></div>
+    <div id="sweep-chart" style="margin-top:12px"></div>
+    <div class="legend">
+      <span><i style="background:var(--band-quote);border:1px solid var(--line)"></i>observed_quote interval</span>
+      <span><i style="background:var(--accent-soft)"></i>fair_value interval</span>
+      <span><i style="background:var(--accent)"></i>Estimate</span>
+      <span><i style="background:var(--warn)"></i>Flagged as extrapolation</span>
+    </div>
+  </div>
+</section>
+
+<section id="tab-calibration" hidden>
+  <div class="grid2">
+    <div class="panel">
+      <h2>Coverage by confidence level</h2>
+      <p class="hint">For each nominal level: the share of bonds whose target falls inside the interval. Points on the
+         diagonal mean the stated confidence is the real confidence.</p>
+      <div id="calibration-chart"></div>
+      <div class="legend">
+        <span><i style="background:var(--warn)"></i>fair_value vs true spread</span>
+        <span><i style="background:var(--accent)"></i>observed_quote vs noisy quote</span>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Reading this</h2>
+      <p class="hint" style="color:var(--ink)">One market is a single draw, and errors within a market are correlated
+         because they share one fitted surface, so a single market can sit above or below the diagonal. The test suite
+         checks calibration on the mean across 12 unseen markets, and checks that standardized errors have unit scale.</p>
+      <div class="scroll"><table id="calibration-table"></table></div>
+    </div>
+  </div>
+</section>
+
+<section id="tab-cashflows" hidden>
+  <div class="grid2">
+    <div class="panel">
+      <h2>Day-count fractions</h2>
+      <div class="controls">
+        <label>Start <input type="date" id="dc-start" value="2026-02-28"></label>
+        <label>End <input type="date" id="dc-end" value="2026-03-31"></label>
+        <button class="primary" id="run-dc">Compute</button>
+      </div>
+      <div class="error" id="dc-error" role="alert"></div>
+      <table id="dc-table" style="margin-top:12px"></table>
+    </div>
+    <div class="panel">
+      <h2>Cash-flow schedule and pricing</h2>
+      <div class="controls">
+        <label>Face <input type="number" id="cf-face" value="100" step="1"></label>
+        <label>Coupon <input type="number" id="cf-coupon" value="0.05" step="0.005"></label>
+        <label>Per year <select id="cf-freq"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>6</option><option>12</option></select></label>
+        <label>Issue <input type="date" id="cf-issue" value="2024-01-15"></label>
+        <label>Maturity <input type="date" id="cf-maturity" value="2029-08-31"></label>
+        <label>Settlement <input type="date" id="cf-settle" value="2026-06-15"></label>
+        <label>Yield <input type="number" id="cf-yield" value="0.055" step="0.005"></label>
+        <label>Day count <select id="cf-dc"></select></label>
+        <button class="primary" id="run-cf">Build schedule</button>
+      </div>
+      <div class="error" id="cf-error" role="alert"></div>
+      <div class="tiles" id="cf-tiles" style="margin-top:12px"></div>
+      <div class="scroll" style="margin-top:12px; max-height:300px"><table id="cf-table"></table></div>
+    </div>
+  </div>
+</section>
+
+<section id="tab-checks" hidden>
+  <div class="panel">
+    <h2>Live invariant checks</h2>
+    <p class="hint">Runs the engine's core guarantees against the current market, live. The full automated suite is
+       <code>python -m pytest tests/</code>.</p>
+    <button class="primary" id="run-checks">Run checks</button>
+    <div class="error" id="checks-error" role="alert"></div>
+    <p class="status" id="checks-summary"></p>
+    <ul class="checks" id="checks-list"></ul>
+  </div>
+</section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? "-" : Number(v).toFixed(d);
+const pct = (v, d = 1) => (v * 100).toFixed(d) + "%";
+let META = null, MARKET = null;
+
+async function api(route, body) {
+  const res = await fetch("/api/" + route, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {"Content-Type": "application/json"},
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let data;
+  try { data = await res.json(); } catch { throw new Error("Server returned " + res.status); }
+  if (!res.ok) throw new Error(data.error || ("Server returned " + res.status));
+  return data;
+}
+
+function marketParams() {
+  return {
+    seed: Number($("seed").value), comparables: Number($("comparables").value),
+    targets: Number($("targets").value), confidence: Number($("confidence").value),
+    interval: $("interval").value,
+  };
+}
+
+async function withButton(btn, errEl, fn) {
+  btn.disabled = true; errEl.textContent = "";
+  try { await fn(); } catch (e) { errEl.textContent = e.message; } finally { btn.disabled = false; }
+}
+
+/* ---------------- tabs ---------------- */
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+function showTab(name) {
+  document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === name));
+  document.querySelectorAll("main > section").forEach((s) => s.hidden = s.id !== "tab-" + name);
+  if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+}
+
+/* ---------------- SVG chart helper ---------------- */
+function ticks(lo, hi, n = 5) {
+  const span = hi - lo || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || 10 * mag;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+function chart({w = 1000, h = 340, x, y, xLabel, yLabel, body, xTicks, xFmt = (v) => v}) {
+  const m = {l: 58, r: 16, t: 12, b: 40}, iw = w - m.l - m.r, ih = h - m.t - m.b;
+  const sx = (v) => m.l + (v - x[0]) / (x[1] - x[0] || 1) * iw;
+  const sy = (v) => m.t + ih - (v - y[0]) / (y[1] - y[0] || 1) * ih;
+  const yt = ticks(y[0], y[1]), xt = xTicks || ticks(x[0], x[1]);
+  let s = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(yLabel)} by ${esc(xLabel)}">`;
+  s += `<g class="grid">${yt.map((v) => `<line x1="${m.l}" x2="${w - m.r}" y1="${sy(v)}" y2="${sy(v)}"/>`).join("")}</g>`;
+  s += body(sx, sy, {m, iw, ih});
+  s += `<g class="axis"><line x1="${m.l}" x2="${w - m.r}" y1="${m.t + ih}" y2="${m.t + ih}"/><line x1="${m.l}" x2="${m.l}" y1="${m.t}" y2="${m.t + ih}"/></g>`;
+  s += yt.map((v) => `<text x="${m.l - 6}" y="${sy(v) + 4}" text-anchor="end">${v}</text>`).join("");
+  s += xt.map((v) => `<text x="${sx(v)}" y="${m.t + ih + 16}" text-anchor="middle">${esc(xFmt(v))}</text>`).join("");
+  s += `<text x="${m.l + iw / 2}" y="${h - 4}" text-anchor="middle">${esc(xLabel)}</text>`;
+  s += `<text transform="translate(14 ${m.t + ih / 2}) rotate(-90)" text-anchor="middle">${esc(yLabel)}</text>`;
+  return s + "</svg>";
+}
+
+/* ---------------- market ---------------- */
+async function runMarket() {
+  await withButton($("run-market"), $("market-error"), async () => {
+    $("market-status").textContent = "Fitting and pricing...";
+    const t0 = performance.now();
+    MARKET = await api("market", marketParams());
+    const rt = performance.now() - t0, tm = MARKET.timing;
+    $("market-status").textContent =
+      `Round trip ${rt.toFixed(0)} ms. Fit ${tm.engine_cached ? "reused from cache" : tm.fit_ms.toFixed(0) + " ms"}, ` +
+      `pricing ${tm.predict_ms.toFixed(1)} ms for ${MARKET.settings.targets} bonds.`;
+    renderMarket(); renderCalibration();
+  });
+  if ($("market-error").textContent) $("market-status").textContent = "";
+}
+
+function tile(k, v, s = "") { return `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`; }
+
+function renderMarket() {
+  const S = MARKET.summary, st = MARKET.settings;
+  const target = st.interval === "fair_value" ? "true spread" : "observed quote";
+  $("tiles").innerHTML = [
+    tile("Mean abs. error", fmt(S.mean_absolute_error_bps) + " bps", `median ${fmt(S.median_absolute_error_bps)}, max ${fmt(S.max_absolute_error_bps)}`),
+    tile("Naive baseline MAE", fmt(S.naive_baseline_mae_bps, 1) + " bps", `engine is ${fmt(S.naive_baseline_mae_bps / S.mean_absolute_error_bps, 0)}x better`),
+    tile(`Coverage (${pct(st.confidence, 0)} nominal)`, pct(S.empirical_coverage), `of ${target}`),
+    tile("Mean interval width", fmt(S.mean_interval_width_bps, 1) + " bps", st.interval),
+    tile("Fitted quote noise", fmt(S.fitted_quote_noise_std_bps) + " bps", "generator uses 8.00"),
+    tile("Extrapolation flags", `${S.n_extrapolation_flags} / ${st.targets}`, "bonds unlike the comparables"),
+    tile("Fit time", MARKET.timing.engine_cached ? "cached" : fmt(MARKET.timing.fit_ms, 0) + " ms", `${st.comparables} comparables`),
+    tile("Pricing time", fmt(MARKET.timing.predict_ms, 1) + " ms", `${st.targets} bonds`),
+  ].join("");
+
+  const rows = [...MARKET.valuations].sort((a, b) => a.point_estimate_spread_bps - b.point_estimate_spread_bps);
+  const lo = Math.min(...rows.map((r) => Math.min(r.ci_low_bps, r.true_spread_bps)));
+  const hi = Math.max(...rows.map((r) => Math.max(r.ci_high_bps, r.true_spread_bps)));
+  const pad = (hi - lo) * 0.05, n = rows.length;
+  $("valuation-chart").innerHTML = chart({
+    x: [-0.5, n - 0.5], y: [Math.floor((lo - pad) / 50) * 50, Math.ceil((hi + pad) / 50) * 50],
+    xLabel: "Illiquid bond (sorted by estimate)", yLabel: "Spread (bps)", xTicks: ticks(0, n - 1, 8),
+    body: (sx, sy) => rows.map((r, i) => {
+      const x = sx(i), bw = Math.max(2, Math.min(10, 700 / n));
+      const tip = `${r.bond_id} | ${r.rating} ${r.sector}, ${fmt(r.duration, 1)}y, liq ${fmt(r.liquidity_score)}\n` +
+        `estimate ${fmt(r.point_estimate_spread_bps)} bps, interval ${fmt(r.ci_low_bps)} to ${fmt(r.ci_high_bps)}\n` +
+        `true ${fmt(r.true_spread_bps)} bps${r.is_extrapolation ? " | EXTRAPOLATION" : ""}`;
+      return `<g><title>${esc(tip)}</title>
+        <rect x="${x - bw / 2}" width="${bw}" y="${sy(r.ci_high_bps)}" height="${Math.max(1, sy(r.ci_low_bps) - sy(r.ci_high_bps))}" fill="${r.covered ? "var(--accent-soft)" : "#f5b5b5"}"/>
+        <circle cx="${x}" cy="${sy(r.point_estimate_spread_bps)}" r="2.6" fill="var(--accent)"/>
+        <path d="M${x - 3} ${sy(r.true_spread_bps) - 3}l6 6m0 -6l-6 6" stroke="${r.covered ? "var(--ink)" : "var(--bad)"}" stroke-width="1.4"/>
+        ${r.is_extrapolation ? `<path d="M${x - 4} ${sy(r.ci_high_bps) - 10}h8l-4 6z" fill="var(--warn)"/>` : ""}</g>`;
+    }).join(""),
+  });
+  $("kernel").textContent = "Fitted kernel: " + MARKET.kernel;
+  renderTable();
+}
+
+let SORT = {key: "point_estimate_spread_bps", dir: 1};
+const COLS = [
+  ["bond_id", "Bond", (r) => esc(r.bond_id)], ["rating", "Rating", (r) => r.rating], ["sector", "Sector", (r) => r.sector],
+  ["duration", "Duration", (r) => fmt(r.duration, 2)], ["liquidity_score", "Liquidity", (r) => fmt(r.liquidity_score, 3)],
+  ["point_estimate_spread_bps", "Estimate", (r) => fmt(r.point_estimate_spread_bps)],
+  ["ci_low_bps", "Low", (r) => fmt(r.ci_low_bps)], ["ci_high_bps", "High", (r) => fmt(r.ci_high_bps)],
+  ["std_bps", "Std", (r) => fmt(r.std_bps)], ["true_spread_bps", "True", (r) => fmt(r.true_spread_bps)],
+  ["error", "Error", (r) => fmt(r.point_estimate_spread_bps - r.true_spread_bps)],
+  ["flags", "Flags", (r) => (r.is_extrapolation ? '<span class="tag flag">extrapolation</span> ' : "") + (r.covered ? "" : '<span class="tag miss">outside</span>')],
+];
+function renderTable() {
+  if (!MARKET) return;
+  let rows = MARKET.valuations.filter((r) => (!$("only-flagged").checked || r.is_extrapolation) && (!$("only-missed").checked || !r.covered));
+  const key = SORT.key, val = (r) => key === "error" ? r.point_estimate_spread_bps - r.true_spread_bps : key === "flags" ? (r.is_extrapolation ? 1 : 0) + (r.covered ? 0 : 2) : r[key];
+  rows = rows.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * SORT.dir);
+  $("table-count").textContent = `${rows.length} of ${MARKET.valuations.length} bonds`;
+  $("valuation-table").innerHTML = `<thead><tr>${COLS.map(([k, l]) => `<th class="sortable" data-k="${k}">${l}${SORT.key === k ? (SORT.dir > 0 ? " ^" : " v") : ""}</th>`).join("")}</tr></thead>` +
+    `<tbody>${rows.map((r) => `<tr>${COLS.map(([, , f]) => `<td>${f(r)}</td>`).join("")}</tr>`).join("")}</tbody>`;
+  document.querySelectorAll("#valuation-table th").forEach((th) => th.addEventListener("click", () => {
+    SORT = {key: th.dataset.k, dir: SORT.key === th.dataset.k ? -SORT.dir : 1}; renderTable();
+  }));
+}
+
+/* ---------------- calibration ---------------- */
+function renderCalibration() {
+  if (!MARKET) return;
+  const C = MARKET.calibration;
+  $("calibration-chart").innerHTML = chart({
+    w: 560, h: 420, x: [0.45, 1.0], y: [0.4, 1.0], xLabel: "Nominal confidence level", yLabel: "Empirical coverage",
+    body: (sx, sy) => {
+      const line = (k, color) => `<path d="${C.map((c, i) => (i ? "L" : "M") + sx(c.level) + " " + sy(Math.max(0.4, c[k]))).join("")}" fill="none" stroke="${color}" stroke-width="2"/>` +
+        C.map((c) => `<circle cx="${sx(c.level)}" cy="${sy(Math.max(0.4, c[k]))}" r="4" fill="${color}"><title>${pct(c.level, 0)} nominal: ${pct(c[k])}</title></circle>`).join("");
+      return `<line x1="${sx(0.45)}" y1="${sy(0.45)}" x2="${sx(1)}" y2="${sy(1)}" stroke="var(--muted)" stroke-dasharray="5 4"/>` +
+        line("fair_value_vs_truth", "var(--warn)") + line("observed_quote_vs_quote", "var(--accent)");
+    },
+  });
+  $("calibration-table").innerHTML = `<thead><tr><th>Nominal</th><th>fair_value vs truth</th><th>observed_quote vs quote</th></tr></thead><tbody>` +
+    C.map((c) => `<tr><td>${pct(c.level, 0)}</td><td>${pct(c.fair_value_vs_truth)}</td><td>${pct(c.observed_quote_vs_quote)}</td></tr>`).join("") + "</tbody>";
+}
+
+/* ---------------- price a bond ---------------- */
+function options(list, sel) { return list.map((v, i) => `<option value="${i}"${i === sel ? " selected" : ""}>${esc(v)}</option>`).join(""); }
+function addBondRow(b = {}) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input value="${esc(b.bond_id || "BOND" + ($("bonds-input").tBodies[0].rows.length + 1))}" maxlength="64"></td>
+    <td><input type="number" step="0.25" value="${b.duration ?? 6}"></td>
+    <td><select>${options(META.ratings, b.rating ?? 3)}</select></td>
+    <td><select>${options(META.sectors.concat(["Unseen sector (99)"]), b.sector ?? 1)}</select></td>
+    <td><input type="number" step="0.05" min="0" max="1" value="${b.liquidity ?? 0.1}"></td>
+    <td><button class="row-remove" title="Remove bond" aria-label="Remove bond">Remove</button></td>`;
+  tr.querySelector(".row-remove").addEventListener("click", () => tr.remove());
+  $("bonds-input").tBodies[0].appendChild(tr);
+}
+function readBonds() {
+  return [...$("bonds-input").tBodies[0].rows].map((tr) => {
+    const [id, dur, rat, sec, liq] = tr.querySelectorAll("input, select");
+    const s = Number(sec.value);
+    return {bond_id: id.value, duration: Number(dur.value), rating_score: Number(rat.value),
+            sector_idx: s === META.sectors.length ? 99 : s, liquidity_score: Number(liq.value)};
+  });
+}
+async function runPrice() {
+  await withButton($("run-price"), $("price-error"), async () => {
+    const res = await api("price", {...marketParams(), bonds: readBonds(), base_yield: Number($("base-yield").value)});
+    $("price-table").innerHTML = `<thead><tr><th>Bond</th><th>Estimate (bps)</th><th>fair_value interval</th><th>observed_quote interval</th><th>Std (fair)</th><th>Price</th><th>Price range</th><th>Flags</th></tr></thead><tbody>` +
+      res.bonds.map((b) => `<tr><td>${esc(b.bond_id)}</td><td>${fmt(b.fair_value.point_estimate_spread_bps)}</td>
+        <td>${fmt(b.fair_value.ci_low_bps)} to ${fmt(b.fair_value.ci_high_bps)}</td>
+        <td>${fmt(b.observed_quote.ci_low_bps)} to ${fmt(b.observed_quote.ci_high_bps)}</td>
+        <td>${fmt(b.fair_value.std_bps)}</td><td>${fmt(b.price, 3)}</td><td>${fmt(b.price_low, 3)} to ${fmt(b.price_high, 3)}</td>
+        <td>${b.fair_value.is_extrapolation ? '<span class="tag flag">extrapolation</span>' : ""}</td></tr>`).join("") + "</tbody>";
+  });
+}
+
+/* ---------------- sensitivity ---------------- */
+async function runSweep() {
+  await withButton($("run-sweep"), $("sweep-error"), async () => {
+    const feature = $("sweep-feature").value;
+    const res = await api("sensitivity", {...marketParams(), feature, points: 60, base: {
+      duration: Number($("sw-duration").value), rating_score: Number($("sw-rating").value),
+      sector_idx: Number($("sw-sector").value), liquidity_score: Number($("sw-liquidity").value)}});
+    const P = res.points, xs = P.map((p) => p.x);
+    const lo = Math.min(...P.map((p) => p.quote_low)), hi = Math.max(...P.map((p) => p.quote_high)), pad = (hi - lo) * 0.06;
+    const isRating = feature === "rating_score";
+    $("sweep-chart").innerHTML = chart({
+      x: [Math.min(...xs), Math.max(...xs)], y: [Math.floor((lo - pad) / 25) * 25, Math.ceil((hi + pad) / 25) * 25],
+      xLabel: feature, yLabel: "Spread (bps)", xTicks: isRating ? xs : undefined,
+      xFmt: isRating ? (v) => META.ratings[v] : (v) => v,
+      body: (sx, sy, {m, ih}) => {
+        const band = (a, b, fill) => `<path d="${P.map((p, i) => (i ? "L" : "M") + sx(p.x) + " " + sy(p[a])).join("")}${[...P].reverse().map((p) => "L" + sx(p.x) + " " + sy(p[b])).join("")}Z" fill="${fill}"/>`;
+        const [r0, r1] = res.observed_range;
+        const shade = `<rect x="${sx(r0)}" width="${Math.max(0, sx(r1) - sx(r0))}" y="${m.t}" height="${ih}" fill="var(--ink)" opacity="0.04"><title>Observed comparable range ${fmt(r0)} to ${fmt(r1)}</title></rect>`;
+        return shade + band("quote_low", "quote_high", "var(--band-quote)") + band("fair_low", "fair_high", "var(--accent-soft)") +
+          `<path d="${P.map((p, i) => (i ? "L" : "M") + sx(p.x) + " " + sy(p.mean)).join("")}" fill="none" stroke="var(--accent)" stroke-width="2"/>` +
+          P.map((p) => `<circle cx="${sx(p.x)}" cy="${sy(p.mean)}" r="${p.is_extrapolation ? 3.5 : 2}" fill="${p.is_extrapolation ? "var(--warn)" : "var(--accent)"}"><title>${feature} ${fmt(p.x)}: ${fmt(p.mean)} bps, fair ${fmt(p.fair_low)} to ${fmt(p.fair_high)}, std ${fmt(p.std)}${p.is_extrapolation ? ", extrapolation" : ""}</title></circle>`).join("");
+      },
+    });
+  });
+}
+
+/* ---------------- day count and cash flows ---------------- */
+async function runDayCount() {
+  await withButton($("run-dc"), $("dc-error"), async () => {
+    const r = await api("daycount", {start: $("dc-start").value, end: $("dc-end").value});
+    $("dc-table").innerHTML = `<thead><tr><th>Convention</th><th>Year fraction</th><th>Days (x360 or x365)</th></tr></thead><tbody>` +
+      Object.entries(r.fractions).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.toFixed(8)}</td><td>${fmt(v * (k === "ACT/365" ? 365 : 360), 2)}</td></tr>`).join("") +
+      `<tr><td>Actual days</td><td></td><td>${r.actual_days}</td></tr></tbody>`;
+  });
+}
+async function runCashflows() {
+  await withButton($("run-cf"), $("cf-error"), async () => {
+    const r = await api("cashflows", {
+      face_value: Number($("cf-face").value), coupon_rate: Number($("cf-coupon").value),
+      coupons_per_year: Number($("cf-freq").value), issue_date: $("cf-issue").value,
+      maturity_date: $("cf-maturity").value, settlement_date: $("cf-settle").value,
+      yield_rate: Number($("cf-yield").value), day_count: $("cf-dc").value});
+    $("cf-tiles").innerHTML = tile("Dirty price", fmt(r.dirty_price, 4)) + tile("Accrued interest", fmt(r.accrued_interest, 4)) + tile("Clean price", fmt(r.clean_price, 4));
+    $("cf-table").innerHTML = `<thead><tr><th>Date</th><th>Amount</th><th>Type</th><th>Status</th></tr></thead><tbody>` +
+      r.schedule.map((c) => `<tr><td>${c.date}</td><td>${fmt(c.amount, 4)}</td><td>${c.is_principal ? "coupon + principal" : "coupon"}</td><td>${c.after_settlement ? "future" : "paid"}</td></tr>`).join("") + "</tbody>";
+  });
+}
+
+/* ---------------- invariant checks ---------------- */
+async function runChecks() {
+  await withButton($("run-checks"), $("checks-error"), async () => {
+    $("checks-summary").textContent = "Running...";
+    const r = await api("checks", marketParams());
+    $("checks-summary").textContent = `${r.passed} of ${r.total} checks passed on seed ${r.settings.seed} with ${r.settings.comparables} comparables.`;
+    $("checks-list").innerHTML = r.checks.map((c) => `<li><span class="tag ${c.passed ? "pass" : "fail"}">${c.passed ? "PASS" : "FAIL"}</span>
+      <div><div>${esc(c.name)}</div><div class="d">${esc(c.detail)}</div></div><span class="d">${fmt(c.ms, 0)} ms</span></li>`).join("");
+  });
+  if ($("checks-error").textContent) $("checks-summary").textContent = "";
+}
+
+/* ---------------- init ---------------- */
+async function init() {
+  META = await api("meta");
+  $("sw-rating").innerHTML = options(META.ratings, 3);
+  $("sw-sector").innerHTML = options(META.sectors, 1);
+  $("cf-dc").innerHTML = META.day_counts.map((d) => `<option${d === "30/360" ? " selected" : ""}>${esc(d)}</option>`).join("");
+  addBondRow({bond_id: "BBB-ENERGY-7Y", duration: 7, rating: 3, sector: 2, liquidity: 0.05});
+  addBondRow({bond_id: "AA-UTIL-3Y", duration: 3, rating: 1, sector: 4, liquidity: 0.15});
+  $("run-market").addEventListener("click", runMarket);
+  $("run-price").addEventListener("click", runPrice);
+  $("add-bond").addEventListener("click", () => addBondRow());
+  $("add-edge").addEventListener("click", () => {
+    addBondRow({bond_id: "EDGE-45Y", duration: 45, rating: 6, sector: 0, liquidity: 0.01});
+    addBondRow({bond_id: "EDGE-NEW-SECTOR", duration: 5, rating: 2, sector: META.sectors.length, liquidity: 0.3});
+  });
+  $("run-sweep").addEventListener("click", runSweep);
+  $("run-dc").addEventListener("click", runDayCount);
+  $("run-cf").addEventListener("click", runCashflows);
+  $("run-checks").addEventListener("click", runChecks);
+  $("only-flagged").addEventListener("change", renderTable);
+  $("only-missed").addEventListener("change", renderTable);
+  document.querySelectorAll(".controls input").forEach((el) => el.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") el.closest(".panel").querySelector("button.primary")?.click();
+  }));
+  const tab = location.hash.slice(1);
+  if (tab && $("tab-" + tab)) showTab(tab);
+  await runMarket();
+  if (tab === "price") runPrice();
+  if (tab === "sensitivity") runSweep();
+  if (tab === "cashflows") { runDayCount(); runCashflows(); }
+  if (tab === "checks") runChecks();
+}
+init().catch((e) => { $("market-error").textContent = "Could not reach the server: " + e.message; });
+</script>
+</body>
+</html>
