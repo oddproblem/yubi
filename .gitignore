@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+sample_data/*.csv
+sample_data/*.json
+.DS_Store
